@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.controlecredito.R
 import com.controlecredito.domain.calendar.ReminderNotice
 import com.controlecredito.domain.calendar.ReminderNotifier
 import com.controlecredito.ui.MainActivity
@@ -32,7 +33,7 @@ class AndroidReminderNotifier @Inject constructor(
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val n = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setSmallIcon(R.drawable.ic_stat_money)
             .setContentTitle(notice.title)
             .setContentText(notice.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(notice.text))

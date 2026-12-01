@@ -57,6 +57,7 @@ import com.controlecredito.domain.finance.SimulatedInstallment
 import com.controlecredito.domain.model.InterestFrequency
 import com.controlecredito.domain.model.InterestType
 import com.controlecredito.domain.model.Person
+import com.controlecredito.domain.model.PersonSummary
 import com.controlecredito.domain.model.ReceiptMode
 import com.controlecredito.domain.model.ThemeMode
 import com.controlecredito.ui.components.ConfirmDialog
@@ -65,7 +66,7 @@ import com.controlecredito.ui.components.ErrorContent
 import com.controlecredito.ui.components.LoadingContent
 import com.controlecredito.ui.components.MoneyText
 import com.controlecredito.ui.components.MoneyTextField
-import com.controlecredito.ui.components.PersonSelector
+import com.controlecredito.ui.components.SmartClientSelector
 import com.controlecredito.ui.theme.ControleCreditoTheme
 import java.time.LocalDate
 
@@ -89,7 +90,10 @@ fun AddLoanScreen(
         onBack = onBack,
         onRetry = viewModel::retryLoad,
         onSelectCreationMode = viewModel::selectCreationMode,
+        onClientQueryChange = viewModel::onClientQueryChange,
         onSelectPerson = viewModel::selectPerson,
+        onClearPerson = viewModel::clearSelectedPerson,
+        onQuickCreatePerson = viewModel::quickCreateSelectedClient,
         onStartDateChange = viewModel::onStartDateChange,
         onNotesChange = viewModel::onNotesChange,
         onPrincipalChange = viewModel::onPrincipalChange,
@@ -116,7 +120,10 @@ fun AddLoanContent(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onSelectCreationMode: (LoanCreationMode) -> Unit,
+    onClientQueryChange: (String) -> Unit,
     onSelectPerson: (Long) -> Unit,
+    onClearPerson: () -> Unit,
+    onQuickCreatePerson: () -> Unit,
     onStartDateChange: (String) -> Unit,
     onNotesChange: (String) -> Unit,
     onPrincipalChange: (String) -> Unit,
@@ -172,12 +179,18 @@ fun AddLoanContent(
                         onClick = { showModeSheet = true }
                     )
 
-                    // 2. Cliente*
-                    PersonSelector(
-                        persons = state.persons,
-                        selectedPersonId = state.personId,
-                        onSelect = onSelectPerson,
-                        label = "Cliente*",
+                    // 2. Cliente* (busca inteligente, recentes e cadastro rápido por nome/apelido)
+                    SmartClientSelector(
+                        query = state.clientQuery,
+                        onQueryChange = onClientQueryChange,
+                        selectedClient = state.selectedPersonSummary,
+                        recentClients = state.recentClients,
+                        matchingClients = state.matchingClients,
+                        canQuickCreate = state.canQuickCreateClient,
+                        isQuickCreating = state.isQuickCreatingPerson,
+                        onSelectClient = onSelectPerson,
+                        onClearSelection = onClearPerson,
+                        onQuickCreate = onQuickCreatePerson,
                         errorText = state.personError
                     )
 
@@ -748,7 +761,10 @@ private fun AddLoanCompactDarkPreview() {
     val sampleState = AddLoanUiState(
         isLoading = false,
         creationMode = LoanCreationMode.INITIAL_CAPITAL,
-        persons = listOf(Person(1, "Ana Souza"), Person(2, "Bruno Lima", isActive = false)),
+        personSummaries = listOf(
+            PersonSummary(Person(1, "João da Silva"), totalLoans = 2, activeLoans = 1, lastActivityAt = 200),
+            PersonSummary(Person(2, "Joãozinho"), totalLoans = 1, activeLoans = 0, lastActivityAt = 100)
+        ),
         personId = 1,
         principal = "1.000,00",
         installmentCount = "5",
@@ -770,7 +786,8 @@ private fun AddLoanCompactDarkPreview() {
     ControleCreditoTheme(ThemeMode.DARK) {
         AddLoanContent(
             state = sampleState,
-            onBack = {}, onRetry = {}, onSelectCreationMode = {}, onSelectPerson = {},
+            onBack = {}, onRetry = {}, onSelectCreationMode = {}, onClientQueryChange = {},
+            onSelectPerson = {}, onClearPerson = {}, onQuickCreatePerson = {},
             onStartDateChange = {}, onNotesChange = {}, onPrincipalChange = {},
             onInstallmentCountChange = {}, onToggleInterestType = {}, onInterestValueChange = {},
             onDesiredInstallmentChange = {}, onSelectFrequency = {}, onCustomDaysChange = {},

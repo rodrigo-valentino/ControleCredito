@@ -110,7 +110,7 @@ fun PersonsContent(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Pessoas", style = MaterialTheme.typography.headlineSmall)
+                        Text("Clientes", style = MaterialTheme.typography.headlineSmall)
                         OutlinedTextField(
                             value = state.query,
                             onValueChange = onQueryChange,
@@ -134,13 +134,13 @@ fun PersonsContent(
                     val visible = state.visibleItems
                     if (visible.isEmpty()) {
                         EmptyContent(
-                            title = if (state.allItems.isEmpty()) "Nenhuma pessoa cadastrada" else "Nenhum cliente encontrado",
+                            title = if (state.allItems.isEmpty()) "Nenhum cliente cadastrado" else "Nenhum cliente encontrado",
                             description = if (state.allItems.isEmpty()) {
                                 "Cadastre clientes para registrar empréstimos e acompanhar o histórico."
                             } else {
                                 "Tente ajustar o filtro ou o termo de busca."
                             },
-                            actionLabel = if (state.allItems.isEmpty()) "Nova pessoa" else null,
+                            actionLabel = if (state.allItems.isEmpty()) "Novo cliente" else null,
                             onAction = if (state.allItems.isEmpty()) { { editing = NEW_PERSON } } else null
                         )
                     } else {
@@ -185,7 +185,7 @@ fun PersonsContent(
         FloatingActionButton(
             onClick = { editing = NEW_PERSON },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
-        ) { Icon(Icons.Default.Add, contentDescription = "Nova pessoa") }
+        ) { Icon(Icons.Default.Add, contentDescription = "Novo cliente") }
     }
 
     targetItem?.let { item ->
@@ -226,7 +226,7 @@ private fun PersonDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial.id == 0L) "Nova pessoa" else "Editar pessoa") },
+        title = { Text(if (initial.id == 0L) "Novo cliente" else "Editar cliente") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -350,7 +350,7 @@ private fun PersonDialog(
     }
 }
 
-@Preview(name = "Pessoas Escuro", showBackground = true)
+@Preview(name = "Clientes Escuro", showBackground = true)
 @Composable
 private fun PersonsDarkPreview() {
     val sample = PersonsUiState(

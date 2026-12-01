@@ -17,6 +17,8 @@ data class LoanSummary(
     val nextPrincipalCents: Long = 0
 ) {
     /** Informativo: o principal em aberto NÃO é somado ao valor previsto de recebimento. */
-    val principalRemainingCents: Long get() = originalPrincipalCents - principalPaidCents
+    val principalRemainingCents: Long get() = (originalPrincipalCents - principalPaidCents).coerceAtLeast(0)
     val nextReceiptCents: Long get() = nextInterestCents + nextPrincipalCents
+    /** Saldo total necessário para quitar a dívida hoje (principal restante + juros pendentes). */
+    val totalDebtCents: Long get() = principalRemainingCents + pendingInterestCents.coerceAtLeast(0)
 }

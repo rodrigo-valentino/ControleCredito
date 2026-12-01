@@ -32,6 +32,11 @@ class ReceiveCommitmentUseCase @Inject constructor(private val processor: Paymen
         guarded { processor.receive(loanId, cents, notes) }
 }
 
+class PayoffLoanUseCase @Inject constructor(private val processor: PaymentProcessor) {
+    suspend operator fun invoke(loanId: Long, notes: String? = null) =
+        guarded { processor.payoff(loanId, notes) }
+}
+
 class RenegotiateUseCase @Inject constructor(private val processor: PaymentProcessor) {
     suspend operator fun invoke(loanId: Long, request: RenegotiationRequest) =
         guarded { processor.renegotiate(loanId, request) }

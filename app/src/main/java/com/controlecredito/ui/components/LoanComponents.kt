@@ -3,6 +3,7 @@ package com.controlecredito.ui.components
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -10,10 +11,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.controlecredito.core.common.InputParser
+import com.controlecredito.core.common.formatBrl
 import com.controlecredito.domain.model.LoanStatus
 import com.controlecredito.domain.model.LoanSummary
 
@@ -60,14 +65,22 @@ fun StatusBadge(
 fun LoanSummaryCard(
     loan: LoanSummary,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onReceiveInstallment: (() -> Unit)? = null,
+    onPayInterestOnly: (() -> Unit)? = null,
+    onPayoffDebt: (() -> Unit)? = null
 ) {
     val (statusLabel, badgeTone) = when (loan.status) {
         LoanStatus.PAID -> "Quitado" to BadgeTone.POSITIVE
         LoanStatus.CANCELED -> "Cancelado" to BadgeTone.DANGER
         LoanStatus.RENEGOTIATED -> "Renegociado" to BadgeTone.WARNING
-        else -> "Ativo" to BadgeTone.NEUTRAL
+        else -> "Em aberto" to BadgeTone.WARNING
     }
+    val isOpen = loan.status != LoanStatus.PAID && loan.status != LoanStatus.CANCELED
+    val showInstallment = isOpen && loan.nextReceiptCents > 0 && loan.nextPrincipalCents > 0 && onReceiveInstallment != null
+    val showInterestOnly = isOpen && loan.nextInterestCents > 0 && onPayInterestOnly != null
+    val showPayoff = isOpen && loan.totalDebtCents > 0 && onPayoffDebt != null
+    val showAnyShortcut = showInstallment || showInterestOnly || showPayoff
 
     Card(
         modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -86,6 +99,7 @@ fun LoanSummaryCard(
                 Text(
                     text = loan.personName,
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(end = 8.dp)
@@ -100,24 +114,16 @@ fun LoanSummaryCard(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = if (loan.nextReceiptCents > 0) "Próximo recebimento" else "Situação do compromisso",
+                        text = if (isOpen) "Saldo devedor" else "Valor emprestado",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (loan.nextReceiptCents > 0) {
-                        MoneyText(
-                            cents = loan.nextReceiptCents,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    } else {
-                        Text(
-                            text = if (loan.status == LoanStatus.PAID) "Quitado integralmente" else "Sem valor previsto",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    MoneyText(
+                        cents = if (isOpen) loan.totalDebtCents else loan.originalPrincipalCents,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = if (isOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -127,7 +133,8 @@ fun LoanSummaryCard(
                     )
                     Text(
                         text = InputParser.formatIso(loan.dueDate),
-                        style = MaterialTheme.typography.titleSmall
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -137,22 +144,83 @@ fun LoanSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = loan.receiptMode.label,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text("Valor emprestado", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    MoneyText(loan.originalPrincipalCents, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = "Principal em aberto:",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = if (isOpen) "Juros previstos" else "Juros recebidos",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     MoneyText(
-                        cents = loan.principalRemainingCents,
-                        style = MaterialTheme.typography.bodySmall,
+                        cents = if (isOpen) loan.pendingInterestCents else loan.interestReceivedCents,
+                        style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+            }
+
+            if (showAnyShortcut) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = "Registrar recebimento",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (showInstallment) {
+                    Button(
+                        onClick = onReceiveInstallment!!,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = "Receber parcela (${loan.nextReceiptCents.formatBrl()})",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (showInterestOnly || showPayoff) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (showInterestOnly) {
+                            if (!showInstallment) {
+                                Button(
+                                    onClick = onPayInterestOnly!!,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                                ) {
+                                    Text("Somente juros", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onPayInterestOnly!!,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                                ) {
+                                    Text("Somente juros", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        if (showPayoff) {
+                            OutlinedButton(
+                                onClick = onPayoffDebt!!,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                            ) {
+                                Text("Quitar dívida", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
                 }
             }
         }

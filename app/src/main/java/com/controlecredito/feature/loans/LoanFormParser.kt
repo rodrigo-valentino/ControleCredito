@@ -35,7 +35,7 @@ sealed interface ParseResult {
 
 object LoanFormParser {
     fun parse(f: LoanForm): ParseResult {
-        val personId = f.personId ?: return ParseResult.Error("Selecione uma pessoa.")
+        val personId = f.personId ?: return ParseResult.Error("Selecione um cliente.")
         val principal = InputParser.parseMoneyToCents(f.principal)
             ?: return ParseResult.Error("Valor emprestado inválido.")
         val start = InputParser.parseDate(f.startDate)

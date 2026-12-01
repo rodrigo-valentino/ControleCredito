@@ -37,6 +37,74 @@ class PaymentProcessor(
     suspend fun receive(loanId: Long, amountCents: Long, notes: String? = null): Long =
         pay(loanId, amountCents, notes, PayKind.COMMITMENT)
 
+    /**
+     * Quita integralmente o empréstimo numa única transação atômica: liquida todos os juros pendentes
+     * dos períodos em aberto e o saldo restante do principal. Totalmente auditado e reversível via
+     * [reverseLastPayment].
+     */
+    suspend fun payoff(loanId: Long, notes: String? = null): Long =
+        store.inTransaction {
+            val loan = requireLoan(loanId)
+            if (loan.status == LoanStatus.PAID) throw PaymentRejectedException("Empréstimo já quitado.")
+            val periods = activePeriods(loanId)
+            val openPeriods = periods.filter { it.status != PeriodStatus.PAID }
+            val remaining = (loan.originalPrincipalCents - store.principalPaid(loanId)).coerceAtLeast(0)
+            val pendingInterest = openPeriods.sumOf { it.pendingInterestCents }
+            val totalPayoff = remaining + pendingInterest
+            if (totalPayoff <= 0) throw PaymentRejectedException("Não há saldo pendente para quitação.")
+
+            val open = openPeriods.firstOrNull()
+            val principalCreditedToOpen = if (open == null) 0L else minOf(remaining, pendingPrincipal(open, remaining))
+            val principalExcess = remaining - principalCreditedToOpen
+
+            val allocations = buildList {
+                openPeriods.forEach { p ->
+                    if (p.pendingInterestCents > 0) {
+                        add(AllocationDraft(AllocationType.INTEREST, p.id, p.pendingInterestCents))
+                    }
+                }
+                if (principalCreditedToOpen > 0) {
+                    add(AllocationDraft(AllocationType.PRINCIPAL, open!!.id, principalCreditedToOpen))
+                }
+                if (principalExcess > 0) {
+                    add(AllocationDraft(AllocationType.PRINCIPAL, null, principalExcess))
+                }
+            }
+            check(allocations.sumOf { it.amountCents } == totalPayoff) { "Soma das alocações difere do pagamento." }
+
+            val at = now()
+            val paymentId = store.addPayment(loanId, totalPayoff, at, notes ?: "Quitação da dívida", allocations)
+
+            openPeriods.forEach { p ->
+                val credited = if (p.id == open?.id) principalCreditedToOpen else 0L
+                val paidPrincipal = p.paidPrincipalCents + credited
+                val upd = PeriodUpdate(
+                    paidInterestCents = p.expectedCents,
+                    paidPrincipalCents = paidPrincipal,
+                    expectedInterestCents = p.expectedCents,
+                    expectedPrincipalCents = paidPrincipal,
+                    status = PeriodStatus.PAID
+                )
+                store.updatePeriod(p.id, upd)
+            }
+            changeLoan(loan, loan.dueDate, LoanStatus.PAID, at)
+
+            store.audit(
+                loanId, loan.personId, "PAYMENT", paymentId, "PAYMENT_PAYOFF",
+                obj("principalRemainingCents" to remaining, "interestPendingCents" to pendingInterest, "status" to loan.status),
+                obj(
+                    "paymentId" to paymentId,
+                    "amountCents" to totalPayoff,
+                    "interestCents" to pendingInterest,
+                    "principalCents" to remaining,
+                    "principalRemainingCents" to 0L,
+                    "status" to LoanStatus.PAID
+                ),
+                at
+            )
+            paymentId
+        }
+
     private suspend fun pay(loanId: Long, amountCents: Long, notes: String?, kind: PayKind): Long =
         store.inTransaction {
             val loan = requireLoan(loanId)

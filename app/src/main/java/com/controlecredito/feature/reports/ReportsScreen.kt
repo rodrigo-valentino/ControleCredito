@@ -61,7 +61,7 @@ fun ReportsScreen(contentPadding: PaddingValues, viewModel: ReportsViewModel = h
         )
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(tab == 0, { tab = 0 }, label = { Text("Geral") })
-            FilterChip(tab == 1, { tab = 1 }, label = { Text("Por pessoa") })
+            FilterChip(tab == 1, { tab = 1 }, label = { Text("Por cliente") })
         }
         if (tab == 0) {
             GeneralTab(state, viewModel::setFilter, viewModel::setCustomStart, viewModel::setCustomEnd, viewModel::retryGeneral)
@@ -144,7 +144,7 @@ private fun GeneralContent(r: GeneralReport) {
 private fun PersonTab(state: ReportsUiState, onSelect: (Long) -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (state.persons.isEmpty()) {
-            EmptyContent("Nenhuma pessoa cadastrada")
+            EmptyContent("Nenhum cliente cadastrado")
             return@Column
         }
         PersonSelector(

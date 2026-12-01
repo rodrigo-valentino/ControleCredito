@@ -18,6 +18,7 @@ import com.controlecredito.domain.model.NewLoan
 import com.controlecredito.domain.model.PaymentRecord
 import com.controlecredito.domain.model.PeriodStatus
 import com.controlecredito.domain.model.Person
+import com.controlecredito.domain.model.PersonSummary
 import com.controlecredito.domain.model.ReceiptMode
 import com.controlecredito.domain.model.ThemeMode
 import com.controlecredito.domain.report.GeneralReport
@@ -39,11 +40,14 @@ import com.controlecredito.domain.usecase.ObserveLoansUseCase
 import com.controlecredito.domain.usecase.ObserveOpenDueUseCase
 import com.controlecredito.domain.usecase.ObservePaymentsUseCase
 import com.controlecredito.domain.usecase.ObservePersonReportUseCase
+import com.controlecredito.domain.usecase.ObservePersonSummariesUseCase
 import com.controlecredito.domain.usecase.ObservePersonsUseCase
 import com.controlecredito.domain.usecase.ObservePersonsWithLoansUseCase
 import com.controlecredito.domain.usecase.ObserveThemeModeUseCase
 import com.controlecredito.domain.usecase.PayInterestUseCase
 import com.controlecredito.domain.usecase.PayPrincipalUseCase
+import com.controlecredito.domain.usecase.PayoffLoanUseCase
+import com.controlecredito.domain.usecase.QuickCreatePersonUseCase
 import com.controlecredito.domain.usecase.ReceiveCommitmentUseCase
 import com.controlecredito.domain.usecase.RenegotiateUseCase
 import com.controlecredito.domain.usecase.ReverseLastPaymentUseCase
@@ -57,6 +61,7 @@ import com.controlecredito.feature.loans.AddLoanViewModel
 import com.controlecredito.feature.loans.LoanCreationMode
 import com.controlecredito.feature.loans.LoanListFilter
 import com.controlecredito.feature.loans.LoansViewModel
+import com.controlecredito.feature.loans.QuickPaymentKind
 import com.controlecredito.feature.persons.PersonFilter
 import com.controlecredito.feature.persons.PersonsViewModel
 import com.controlecredito.feature.reports.ReportsViewModel
@@ -182,7 +187,7 @@ class FrontendViewModelsAndNavigationTest {
             ObserveGeneralReportUseCase(repRepo),
             ObserveOpenDueUseCase(calRepo),
             ObserveLoansUseCase(loanRepo),
-            ObservePersonsUseCase(personRepo),
+            ObservePersonSummariesUseCase(personRepo),
             ObserveThemeModeUseCase(settingsRepo),
             SetThemeModeUseCase(settingsRepo),
             todayProvider = { today }
@@ -196,6 +201,11 @@ class FrontendViewModelsAndNavigationTest {
         assertEquals(1, state.activeLoansCount)
         assertEquals(1, state.overdueCount)
         assertEquals(ThemeMode.DARK, state.themeMode)
+
+        // Busca global encontra cliente e empréstimo pelo nome
+        vm.onSearchQueryChange("ana")
+        assertEquals(listOf("Ana"), vm.uiState.value.searchMatchingClients.map { it.person.name })
+        assertEquals(1, vm.uiState.value.searchMatchingLoans.size)
 
         vm.cycleThemeMode()
         assertEquals(ThemeMode.LIGHT, vm.uiState.value.themeMode)
@@ -213,7 +223,7 @@ class FrontendViewModelsAndNavigationTest {
             }),
             ObserveOpenDueUseCase(calRepo),
             ObserveLoansUseCase(loanRepo),
-            ObservePersonsUseCase(personRepo),
+            ObservePersonSummariesUseCase(personRepo),
             ObserveThemeModeUseCase(settingsRepo),
             SetThemeModeUseCase(settingsRepo),
             todayProvider = { today }
@@ -267,7 +277,8 @@ class FrontendViewModelsAndNavigationTest {
         val loanRepo = FakeLoanRepo()
         var synced = false
         val vm = AddLoanViewModel(
-            ObservePersonsUseCase(personRepo),
+            ObservePersonSummariesUseCase(personRepo),
+            QuickCreatePersonUseCase(personRepo),
             CreateLoanUseCase(loanRepo, personRepo),
             SimulateLoanUseCase(),
             onReminderSync = { synced = true },
@@ -276,6 +287,15 @@ class FrontendViewModelsAndNavigationTest {
 
         assertFalse(vm.uiState.value.isLoading)
         assertNull(vm.uiState.value.simulation)
+        assertEquals(listOf("Ana"), vm.uiState.value.recentClients.map { it.person.name })
+
+        // Busca inteligente e cadastro rápido por apelido sem sair da tela
+        vm.onClientQueryChange("Joãozinho")
+        assertTrue(vm.uiState.value.matchingClients.isEmpty())
+        assertTrue(vm.uiState.value.canQuickCreateClient)
+        vm.quickCreateSelectedClient()
+        assertEquals("Joãozinho", vm.uiState.value.selectedPersonSummary?.person?.name)
+        vm.clearSelectedPerson()
 
         // Submeter vazio gera validações visuais
         vm.requestConfirm()
@@ -338,13 +358,12 @@ class FrontendViewModelsAndNavigationTest {
         store.seed(100_000, InterestTerms(InterestType.FIXED, fixedCents = 10_000), LocalDate.of(2026, 11, 1), LocalDate.of(2026, 12, 1))
         val processor = PaymentProcessor(store) { 500L }
         val personRepo = FakePersonRepo(listOf(Person(1, "Ana")))
-        val loanRepo = FakeLoanRepo(
-            initial = listOf(
-                LoanSummary(1, 1, "Ana", 100_000, 0, 10_000, 0, "2026-12-01", LoanStatus.ACTIVE),
-                LoanSummary(2, 1, "Ana", 50_000, 50_000, 0, 5_000, "2026-10-01", LoanStatus.PAID)
-            ),
-            ledger = store
+        val loan1 = LoanSummary(
+            1, 1, "Ana", 100_000, 0, 10_000, 0, "2026-12-01", LoanStatus.ACTIVE,
+            receiptMode = ReceiptMode.INTEREST_ONLY, nextInterestCents = 10_000, nextPrincipalCents = 0
         )
+        val loan2 = LoanSummary(2, 1, "Bruno", 50_000, 50_000, 0, 5_000, "2026-10-01", LoanStatus.PAID)
+        val loanRepo = FakeLoanRepo(initial = listOf(loan1, loan2), ledger = store)
         val payRepo = object : PaymentRepository {
             override fun observeHistory(loanId: Long): Flow<List<PaymentRecord>> = MutableStateFlow(emptyList())
         }
@@ -360,15 +379,20 @@ class FrontendViewModelsAndNavigationTest {
             PayPrincipalUseCase(processor),
             ReverseLastPaymentUseCase(processor),
             ReceiveCommitmentUseCase(processor),
+            PayoffLoanUseCase(processor),
             RenegotiateUseCase(processor),
             onReminderSync = { syncCalls++ }
         )
 
         assertEquals(2, vm.uiState.value.visibleLoans.size)
+        vm.onSearchQueryChange("ana")
+        assertEquals(listOf("Ana"), vm.uiState.value.visibleLoans.map { it.personName })
+        vm.onSearchQueryChange("")
         vm.setFilter(LoanListFilter.ACTIVE)
         assertEquals(1, vm.uiState.value.visibleLoans.size)
         vm.setFilter(LoanListFilter.PAID)
         assertEquals(1, vm.uiState.value.visibleLoans.size)
+        vm.setFilter(LoanListFilter.ALL)
 
         // Valor inválido rejeitado sem chamar sync
         var errMsg: String? = null
@@ -376,18 +400,31 @@ class FrontendViewModelsAndNavigationTest {
         assertNotNull(errMsg)
         assertEquals(0, syncCalls)
 
-        // Pagamento de juros válido
-        var payInterestErr: String? = "init"
-        vm.payInterest(1, "100,00") { payInterestErr = it }
-        assertNull(payInterestErr)
+        // Atalho de 1 clique: Somente juros (preenche automaticamente R$ 100,00 e pede confirmação)
+        vm.requestPayInterestOnly(loan1)
+        assertEquals(QuickPaymentKind.INTEREST_ONLY, vm.uiState.value.pendingQuickPayment?.kind)
+        assertEquals(10_000L, vm.uiState.value.pendingQuickPayment?.amountCents)
+        vm.confirmQuickPayment()
+        assertNull(vm.uiState.value.pendingQuickPayment)
+        assertNotNull(vm.uiState.value.feedbackMessage)
         assertEquals(1, syncCalls)
 
-        // Pagamento de principal válido
+        // Pagamento de principal personalizado válido
         var payPrincipalErr: String? = "init"
         vm.payPrincipal(1, "300,00") { payPrincipalErr = it }
         assertNull(payPrincipalErr)
         assertEquals(2, syncCalls)
         assertEquals(70_000L, store.principalRemaining())
+
+        // Atalho de 1 clique: Quitar dívida (quita o saldo restante + juros pendentes numa transação)
+        val remainingLoan1 = loan1.copy(principalPaidCents = 30_000, pendingInterestCents = 10_000)
+        vm.requestPayoffDebt(remainingLoan1)
+        assertEquals(QuickPaymentKind.PAYOFF, vm.uiState.value.pendingQuickPayment?.kind)
+        assertEquals(80_000L, vm.uiState.value.pendingQuickPayment?.amountCents)
+        vm.confirmQuickPayment()
+        assertEquals(LoanStatus.PAID, store.loan!!.status)
+        assertEquals(0L, store.principalRemaining())
+        assertEquals(3, syncCalls)
     }
 
     @Test
@@ -400,7 +437,7 @@ class FrontendViewModelsAndNavigationTest {
         )
         assertFalse(calVm.uiState.value.isLoading)
         assertTrue(calVm.uiState.value.items.isEmpty())
-        assertEquals(CalendarMode.MONTH, calVm.uiState.value.mode)
+        assertEquals(CalendarMode.LIST, calVm.uiState.value.mode)
         calVm.openDay(LocalDate.of(2026, 12, 5))
         assertEquals(CalendarMode.DAY, calVm.uiState.value.mode)
         assertEquals(LocalDate.of(2026, 12, 5), calVm.uiState.value.anchor)
@@ -439,6 +476,7 @@ class FrontendViewModelsAndNavigationTest {
             listOf("dashboard", "persons", "loans", "calendar", "reports"),
             Destination.entries.map { it.route }
         )
+        assertEquals("Clientes", Destination.Persons.label)
         assertTrue(Destination.isTopLevel(Destination.Dashboard.route))
         assertTrue(Destination.isTopLevel(Destination.Loans.route))
         assertFalse(Destination.isTopLevel(AppRoutes.ADD_LOAN))

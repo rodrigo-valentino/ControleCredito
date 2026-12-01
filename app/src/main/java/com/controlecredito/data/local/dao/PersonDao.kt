@@ -7,10 +7,35 @@ import androidx.room.Update
 import com.controlecredito.data.local.entity.PersonEntity
 import kotlinx.coroutines.flow.Flow
 
+data class PersonSummaryRow(
+    val id: Long,
+    val name: String,
+    val phone: String?,
+    val cpf: String?,
+    val notes: String?,
+    val isActive: Boolean,
+    val totalLoans: Int,
+    val activeLoans: Int,
+    val lastActivityAt: Long
+)
+
 @Dao
 interface PersonDao {
     @Query("SELECT * FROM persons ORDER BY name COLLATE NOCASE")
     fun observeAll(): Flow<List<PersonEntity>>
+
+    @Query(
+        """
+        SELECT p.id AS id, p.name AS name, p.phone AS phone, p.cpf AS cpf, p.notes AS notes,
+               p.isActive AS isActive,
+               (SELECT COUNT(*) FROM loans l WHERE l.personId = p.id) AS totalLoans,
+               (SELECT COUNT(*) FROM loans l WHERE l.personId = p.id AND l.status = 'ACTIVE') AS activeLoans,
+               COALESCE((SELECT MAX(l.createdAt) FROM loans l WHERE l.personId = p.id), p.createdAt) AS lastActivityAt
+        FROM persons p
+        ORDER BY p.name COLLATE NOCASE
+        """
+    )
+    fun observeSummaries(): Flow<List<PersonSummaryRow>>
 
     @Query("SELECT * FROM persons WHERE id = :id")
     suspend fun getById(id: Long): PersonEntity?

@@ -88,6 +88,11 @@ object AuditHistory {
                 listOfNotNull(money(new, "interestCents")?.let { "juros $it" }, money(new, "principalCents")?.let { "principal $it" })
                     .filter { !it.endsWith("R$ 0,00") }.joinToString(" + ").ifBlank { money(new, "amountCents").orEmpty() }
             )
+            "PAYMENT_PAYOFF" -> Triple(
+                AuditCategory.PAYMENT, "Quitação da dívida",
+                listOfNotNull(money(new, "principalCents")?.let { "principal $it" }, money(new, "interestCents")?.let { "juros $it" })
+                    .filter { !it.endsWith("R$ 0,00") }.joinToString(" + ").ifBlank { money(new, "amountCents").orEmpty() }
+            )
             "REVERSAL" -> Triple(AuditCategory.REVERSAL, "Estorno de pagamento", money(old, "amountCents").orEmpty())
             "LOAN_UPDATE" ->
                 if (old["dueDate"] != new["dueDate"])

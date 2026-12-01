@@ -151,7 +151,7 @@ class ReportsViewModel(
             _selectedId
                 .flatMapLatest { id -> if (id == null) flowOf(null) else observePerson(id) }
                 .catch {
-                    _uiState.update { it.copy(personError = "Não foi possível carregar o relatório da pessoa.") }
+                    _uiState.update { it.copy(personError = "Não foi possível carregar o relatório do cliente.") }
                 }
                 .collect { rep ->
                     _uiState.update { it.copy(personReport = rep, personError = null) }

@@ -9,8 +9,21 @@ class ObservePersonsUseCase @Inject constructor(private val repo: PersonReposito
     operator fun invoke() = repo.observeAll()
 }
 
+class ObservePersonSummariesUseCase @Inject constructor(private val repo: PersonRepository) {
+    operator fun invoke() = repo.observeSummaries()
+}
+
 class ObservePersonsWithLoansUseCase @Inject constructor(private val repo: PersonRepository) {
     operator fun invoke() = repo.observePersonIdsWithLoans()
+}
+
+class QuickCreatePersonUseCase @Inject constructor(private val repo: PersonRepository) {
+    /** Cadastro rápido exigindo apenas nome ou apelido. Retorna o ID criado ou falha se vazio. */
+    suspend operator fun invoke(nameOrNickname: String): Result<Long> {
+        val clean = nameOrNickname.trim()
+        if (clean.isBlank()) return Result.failure(IllegalArgumentException("Informe um nome ou apelido."))
+        return Result.success(repo.save(Person(name = clean)))
+    }
 }
 
 class SavePersonUseCase @Inject constructor(private val repo: PersonRepository) {

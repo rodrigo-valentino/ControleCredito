@@ -259,4 +259,30 @@ class PersonRepositoryRoomTest {
         val createdAfterReactivation = createLoanUseCase(newLoan(personId))
         assertTrue(createdAfterReactivation.isSuccess)
     }
+
+    @Test
+    fun personSummariesAndAtomicPayoffWithReversal_preserveFinancialIntegrityInRoom() = runBlocking {
+        // Cadastro rápido só com apelido
+        val id = personRepository.save(Person(name = "Joãozinho"))
+        val loanId = createLoanUseCase(newLoan(id)).getOrThrow()
+
+        val summaries = personRepository.observeSummaries().first()
+        val joao = summaries.first { it.person.id == id }
+        assertEquals(1, joao.totalLoans)
+        assertEquals(1, joao.activeLoans)
+        assertEquals("1 empréstimo · 1 em aberto", joao.loanSummaryText)
+
+        // Quitar dívida em 1 transação no Room real (com IntegrityTriggers)
+        paymentProcessor.payoff(loanId)
+        assertEquals(LoanStatus.PAID, db.loanDao().getById(loanId)?.status)
+        val afterPayoff = personRepository.observeSummaries().first().first { it.person.id == id }
+        assertEquals("1 empréstimo · Quitado", afterPayoff.loanSummaryText)
+
+        // Estornar quitação restaura o empréstimo para ACTIVE e preserva registro REVERSED
+        paymentProcessor.reverseLastPayment(loanId)
+        assertEquals(LoanStatus.ACTIVE, db.loanDao().getById(loanId)?.status)
+        val payments = paymentRepository.observeHistory(loanId).first()
+        assertEquals(1, payments.size)
+        assertTrue(payments.first().isReversed)
+    }
 }

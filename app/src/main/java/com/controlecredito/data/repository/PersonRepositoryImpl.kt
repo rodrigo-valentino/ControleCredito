@@ -8,6 +8,7 @@ import com.controlecredito.data.local.entity.AuditLogEntity
 import com.controlecredito.data.local.entity.PersonEntity
 import com.controlecredito.domain.finance.PersonAudit
 import com.controlecredito.domain.model.Person
+import com.controlecredito.domain.model.PersonSummary
 import com.controlecredito.domain.repository.DeletePersonResult
 import com.controlecredito.domain.repository.PersonRepository
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +23,18 @@ class PersonRepositoryImpl @Inject constructor(
 
     override fun observeAll(): Flow<List<Person>> =
         dao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    override fun observeSummaries(): Flow<List<PersonSummary>> =
+        dao.observeSummaries().map { rows ->
+            rows.map { r ->
+                PersonSummary(
+                    person = Person(r.id, r.name, r.phone, r.cpf, r.notes, r.isActive),
+                    totalLoans = r.totalLoans,
+                    activeLoans = r.activeLoans,
+                    lastActivityAt = r.lastActivityAt
+                )
+            }
+        }
 
     override fun observePersonIdsWithLoans(): Flow<Set<Long>> =
         dao.observePersonIdsWithLoans().map { it.toSet() }

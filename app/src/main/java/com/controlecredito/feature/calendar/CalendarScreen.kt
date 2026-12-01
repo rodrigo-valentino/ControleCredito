@@ -63,7 +63,7 @@ fun CalendarScreen(contentPadding: PaddingValues, viewModel: CalendarViewModel =
                     modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
                 )
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(CalendarMode.DAY to "Dia", CalendarMode.WEEK to "Semana", CalendarMode.MONTH to "Mês", CalendarMode.LIST to "Lista")
+                    listOf(CalendarMode.LIST to "Lista", CalendarMode.DAY to "Dia", CalendarMode.WEEK to "Semana", CalendarMode.MONTH to "Mês")
                         .forEach { (m, label) -> FilterChip(state.mode == m, { viewModel.setMode(m) }, label = { Text(label) }) }
                 }
                 if (state.mode != CalendarMode.LIST) {

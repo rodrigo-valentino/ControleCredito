@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.controlecredito.domain.calendar.DueItem
 import com.controlecredito.domain.calendar.DueStatus
 import com.controlecredito.domain.model.LoanStatus
+import com.controlecredito.domain.model.LoanSummary
+import com.controlecredito.domain.model.PersonSummary
 import com.controlecredito.domain.model.ThemeMode
 import com.controlecredito.domain.report.GeneralReport
 import com.controlecredito.domain.report.PeriodFilter
@@ -12,7 +14,7 @@ import com.controlecredito.domain.report.ReportPeriods
 import com.controlecredito.domain.usecase.ObserveGeneralReportUseCase
 import com.controlecredito.domain.usecase.ObserveLoansUseCase
 import com.controlecredito.domain.usecase.ObserveOpenDueUseCase
-import com.controlecredito.domain.usecase.ObservePersonsUseCase
+import com.controlecredito.domain.usecase.ObservePersonSummariesUseCase
 import com.controlecredito.domain.usecase.ObserveThemeModeUseCase
 import com.controlecredito.domain.usecase.SetThemeModeUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -36,15 +38,40 @@ data class DashboardUiState(
     val totalPersonsCount: Int = 0,
     val activeLoansCount: Int = 0,
     val totalLoansCount: Int = 0,
-    val themeMode: ThemeMode = ThemeMode.DARK
-)
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val searchQuery: String = "",
+    val personSummaries: List<PersonSummary> = emptyList(),
+    val allLoans: List<LoanSummary> = emptyList()
+) {
+    val searchMatchingClients: List<PersonSummary>
+        get() {
+            val q = searchQuery.trim()
+            if (q.isEmpty()) return emptyList()
+            return personSummaries
+                .filter {
+                    it.person.name.contains(q, ignoreCase = true) ||
+                        (it.person.phone?.contains(q, ignoreCase = true) == true)
+                }
+                .sortedByDescending { it.lastActivityAt }
+                .take(6)
+        }
+
+    val searchMatchingLoans: List<LoanSummary>
+        get() {
+            val q = searchQuery.trim()
+            if (q.isEmpty()) return emptyList()
+            return allLoans
+                .filter { it.personName.contains(q, ignoreCase = true) }
+                .take(6)
+        }
+}
 
 @HiltViewModel
 class DashboardViewModel(
     private val observeGeneralReport: ObserveGeneralReportUseCase,
     private val observeOpenDue: ObserveOpenDueUseCase,
     private val observeLoans: ObserveLoansUseCase,
-    private val observePersons: ObservePersonsUseCase,
+    private val observePersonSummaries: ObservePersonSummariesUseCase,
     private val observeThemeMode: ObserveThemeModeUseCase,
     private val setThemeMode: SetThemeModeUseCase,
     private val todayProvider: () -> LocalDate = { LocalDate.now() }
@@ -55,10 +82,10 @@ class DashboardViewModel(
         observeGeneralReport: ObserveGeneralReportUseCase,
         observeOpenDue: ObserveOpenDueUseCase,
         observeLoans: ObserveLoansUseCase,
-        observePersons: ObservePersonsUseCase,
+        observePersonSummaries: ObservePersonSummariesUseCase,
         observeThemeMode: ObserveThemeModeUseCase,
         setThemeMode: SetThemeModeUseCase
-    ) : this(observeGeneralReport, observeOpenDue, observeLoans, observePersons, observeThemeMode, setThemeMode, { LocalDate.now() })
+    ) : this(observeGeneralReport, observeOpenDue, observeLoans, observePersonSummaries, observeThemeMode, setThemeMode, { LocalDate.now() })
 
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
@@ -70,6 +97,10 @@ class DashboardViewModel(
     fun retry() {
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         load()
+    }
+
+    fun onSearchQueryChange(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
     }
 
     fun cycleThemeMode() {
@@ -89,9 +120,9 @@ class DashboardViewModel(
                 observeGeneralReport(monthPeriod, today),
                 observeOpenDue(),
                 observeLoans(),
-                observePersons(),
+                observePersonSummaries(),
                 observeThemeMode()
-            ) { report, dues, loans, persons, theme ->
+            ) { report, dues, loans, summaries, theme ->
                 val sortedDues = dues.sortedBy { it.dueDate }
                 DashboardUiState(
                     isLoading = false,
@@ -99,11 +130,14 @@ class DashboardViewModel(
                     report = report,
                     upcomingDues = sortedDues.take(5),
                     overdueCount = sortedDues.count { it.status(today) == DueStatus.OVERDUE },
-                    activePersonsCount = persons.count { it.isActive },
-                    totalPersonsCount = persons.size,
+                    activePersonsCount = summaries.count { it.person.isActive },
+                    totalPersonsCount = summaries.size,
                     activeLoansCount = loans.count { it.status == LoanStatus.ACTIVE },
                     totalLoansCount = loans.size,
-                    themeMode = theme
+                    themeMode = theme,
+                    searchQuery = _uiState.value.searchQuery,
+                    personSummaries = summaries,
+                    allLoans = loans
                 )
             }
                 .catch {

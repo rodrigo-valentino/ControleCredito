@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.controlecredito.core.common.InputParser
+import com.controlecredito.core.common.formatBrl
 import com.controlecredito.data.notification.ReminderScheduler
 import com.controlecredito.domain.model.LoanDueItem
 import com.controlecredito.domain.model.LoanStatus
@@ -17,6 +18,7 @@ import com.controlecredito.domain.usecase.ObservePaymentsUseCase
 import com.controlecredito.domain.usecase.ObservePersonsUseCase
 import com.controlecredito.domain.usecase.PayInterestUseCase
 import com.controlecredito.domain.usecase.PayPrincipalUseCase
+import com.controlecredito.domain.usecase.PayoffLoanUseCase
 import com.controlecredito.domain.usecase.ReceiveCommitmentUseCase
 import com.controlecredito.domain.usecase.RenegotiateUseCase
 import com.controlecredito.domain.usecase.ReverseLastPaymentUseCase
@@ -41,19 +43,45 @@ enum class LoanListFilter(val label: String) {
     PAID("Quitados")
 }
 
+enum class QuickPaymentKind(val title: String) {
+    INSTALLMENT("Receber parcela"),
+    INTEREST_ONLY("Somente juros"),
+    PAYOFF("Quitar dívida")
+}
+
+data class QuickPaymentPrompt(
+    val loanId: Long,
+    val personName: String,
+    val kind: QuickPaymentKind,
+    val amountCents: Long,
+    val detail: String
+)
+
 data class LoansUiState(
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val allLoans: List<LoanSummary> = emptyList(),
     val persons: List<Person> = emptyList(),
     val filter: LoanListFilter = LoanListFilter.ALL,
-    val selectedLoanId: Long? = null
+    val searchQuery: String = "",
+    val selectedLoanId: Long? = null,
+    val pendingQuickPayment: QuickPaymentPrompt? = null,
+    val isProcessingQuickPayment: Boolean = false,
+    val feedbackMessage: String? = null,
+    val actionErrorMessage: String? = null
 ) {
     val visibleLoans: List<LoanSummary>
-        get() = when (filter) {
-            LoanListFilter.ALL -> allLoans
-            LoanListFilter.ACTIVE -> allLoans.filter { it.status != LoanStatus.PAID && it.status != LoanStatus.CANCELED }
-            LoanListFilter.PAID -> allLoans.filter { it.status == LoanStatus.PAID }
+        get() {
+            val q = searchQuery.trim()
+            return allLoans.filter { loan ->
+                val matchesFilter = when (filter) {
+                    LoanListFilter.ALL -> true
+                    LoanListFilter.ACTIVE -> loan.status != LoanStatus.PAID && loan.status != LoanStatus.CANCELED
+                    LoanListFilter.PAID -> loan.status == LoanStatus.PAID
+                }
+                val matchesQuery = q.isEmpty() || loan.personName.contains(q, ignoreCase = true)
+                matchesFilter && matchesQuery
+            }
         }
 }
 
@@ -68,6 +96,7 @@ class LoansViewModel(
     private val payPrincipal: PayPrincipalUseCase,
     private val reverseLast: ReverseLastPaymentUseCase,
     private val receiveCommitment: ReceiveCommitmentUseCase,
+    private val payoffLoan: PayoffLoanUseCase,
     private val renegotiate: RenegotiateUseCase,
     private val onReminderSync: () -> Unit
 ) : ViewModel() {
@@ -83,11 +112,12 @@ class LoansViewModel(
         payPrincipal: PayPrincipalUseCase,
         reverseLast: ReverseLastPaymentUseCase,
         receiveCommitment: ReceiveCommitmentUseCase,
+        payoffLoan: PayoffLoanUseCase,
         renegotiate: RenegotiateUseCase,
         @ApplicationContext appContext: Context
     ) : this(
         observeLoans, observePersons, observePayments, observeDueSchedule, createLoan,
-        payInterest, payPrincipal, reverseLast, receiveCommitment, renegotiate,
+        payInterest, payPrincipal, reverseLast, receiveCommitment, payoffLoan, renegotiate,
         { ReminderScheduler.syncNow(appContext) }
     )
 
@@ -115,8 +145,95 @@ class LoansViewModel(
         _uiState.update { it.copy(filter = filter) }
     }
 
+    fun onSearchQueryChange(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
     fun selectLoan(loanId: Long?) {
         _uiState.update { it.copy(selectedLoanId = loanId) }
+    }
+
+    fun clearFeedback() {
+        _uiState.update { it.copy(feedbackMessage = null, actionErrorMessage = null) }
+    }
+
+    // ---- Atalhos de recebimento em 1 clique com confirmação rápida ----
+
+    fun requestReceiveInstallment(loan: LoanSummary) {
+        val amount = loan.nextReceiptCents
+        if (amount <= 0) return
+        val breakdown = buildList {
+            if (loan.nextInterestCents > 0) add("Juros ${loan.nextInterestCents.formatBrl()}")
+            if (loan.nextPrincipalCents > 0) add("Principal ${loan.nextPrincipalCents.formatBrl()}")
+        }.joinToString(" + ")
+        val detail = "Registrar recebimento da parcela prevista para ${loan.personName}?\n\n" +
+            "Valor: ${amount.formatBrl()}" + if (breakdown.isNotEmpty()) "\n($breakdown)" else ""
+        _uiState.update {
+            it.copy(
+                pendingQuickPayment = QuickPaymentPrompt(loan.id, loan.personName, QuickPaymentKind.INSTALLMENT, amount, detail),
+                feedbackMessage = null,
+                actionErrorMessage = null
+            )
+        }
+    }
+
+    fun requestPayInterestOnly(loan: LoanSummary) {
+        val amount = loan.nextInterestCents
+        if (amount <= 0) return
+        val detail = "Registrar pagamento somente dos juros para ${loan.personName}?\n\n" +
+            "Valor: ${amount.formatBrl()}\nO principal em aberto (${loan.principalRemainingCents.formatBrl()}) será mantido."
+        _uiState.update {
+            it.copy(
+                pendingQuickPayment = QuickPaymentPrompt(loan.id, loan.personName, QuickPaymentKind.INTEREST_ONLY, amount, detail),
+                feedbackMessage = null,
+                actionErrorMessage = null
+            )
+        }
+    }
+
+    fun requestPayoffDebt(loan: LoanSummary) {
+        val total = loan.totalDebtCents
+        if (total <= 0) return
+        val detail = "Registrar quitação integral da dívida de ${loan.personName}?\n\n" +
+            "Total para quitação: ${total.formatBrl()}\n" +
+            "(Principal ${loan.principalRemainingCents.formatBrl()} + Juros ${loan.pendingInterestCents.formatBrl()})"
+        _uiState.update {
+            it.copy(
+                pendingQuickPayment = QuickPaymentPrompt(loan.id, loan.personName, QuickPaymentKind.PAYOFF, total, detail),
+                feedbackMessage = null,
+                actionErrorMessage = null
+            )
+        }
+    }
+
+    fun dismissQuickPayment() {
+        _uiState.update { it.copy(pendingQuickPayment = null) }
+    }
+
+    fun confirmQuickPayment() {
+        val prompt = _uiState.value.pendingQuickPayment ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(pendingQuickPayment = null, isProcessingQuickPayment = true, feedbackMessage = null, actionErrorMessage = null) }
+            val result = when (prompt.kind) {
+                QuickPaymentKind.INSTALLMENT -> receiveCommitment(prompt.loanId, prompt.amountCents)
+                QuickPaymentKind.INTEREST_ONLY -> payInterest(prompt.loanId, prompt.amountCents)
+                QuickPaymentKind.PAYOFF -> payoffLoan(prompt.loanId)
+            }
+            val err = synced(result.exceptionOrNull()?.message)
+            _uiState.update {
+                if (err == null) {
+                    it.copy(
+                        isProcessingQuickPayment = false,
+                        feedbackMessage = "${prompt.kind.title}: ${prompt.amountCents.formatBrl()} registrado para ${prompt.personName}."
+                    )
+                } else {
+                    it.copy(
+                        isProcessingQuickPayment = false,
+                        actionErrorMessage = err
+                    )
+                }
+            }
+        }
     }
 
     private fun load() {

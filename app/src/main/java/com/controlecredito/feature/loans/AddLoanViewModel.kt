@@ -13,9 +13,11 @@ import com.controlecredito.domain.model.InterestChargeModel
 import com.controlecredito.domain.model.InterestFrequency
 import com.controlecredito.domain.model.InterestType
 import com.controlecredito.domain.model.Person
+import com.controlecredito.domain.model.PersonSummary
 import com.controlecredito.domain.model.ReceiptMode
 import com.controlecredito.domain.usecase.CreateLoanUseCase
-import com.controlecredito.domain.usecase.ObservePersonsUseCase
+import com.controlecredito.domain.usecase.ObservePersonSummariesUseCase
+import com.controlecredito.domain.usecase.QuickCreatePersonUseCase
 import com.controlecredito.domain.usecase.SimulateLoanUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -61,12 +63,14 @@ enum class LoanCreationMode(val title: String, val description: String) {
 data class AddLoanUiState(
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
+    val isQuickCreatingPerson: Boolean = false,
     val loadError: String? = null,
-    val persons: List<Person> = emptyList(),
+    val personSummaries: List<PersonSummary> = emptyList(),
     // Seletor principal no topo
     val creationMode: LoanCreationMode = LoanCreationMode.INITIAL_CAPITAL,
-    // Identificação
+    // Identificação e busca inteligente
     val personId: Long? = null,
+    val clientQuery: String = "",
     val startDate: String = InputParser.formatDate(LocalDate.now()),
     val notes: String = "",
     // Valor e parcelas
@@ -101,11 +105,47 @@ data class AddLoanUiState(
     // Diálogo e retorno
     val showConfirmDialog: Boolean = false,
     val createdLoanId: Long? = null
-)
+) {
+    val persons: List<Person> get() = personSummaries.map { it.person }
+
+    val selectedPersonSummary: PersonSummary?
+        get() = personSummaries.firstOrNull { it.person.id == personId }
+
+    val recentClients: List<PersonSummary>
+        get() = personSummaries
+            .filter { it.person.isActive }
+            .sortedWith(compareByDescending<PersonSummary> { it.lastActivityAt }.thenBy { it.person.name.lowercase() })
+            .take(5)
+
+    val matchingClients: List<PersonSummary>
+        get() {
+            val q = clientQuery.trim()
+            if (q.isEmpty()) return emptyList()
+            return personSummaries
+                .filter {
+                    it.person.name.contains(q, ignoreCase = true) ||
+                        (it.person.phone?.contains(q, ignoreCase = true) == true)
+                }
+                .sortedWith(
+                    compareByDescending<PersonSummary> { it.person.isActive }
+                        .thenByDescending { it.person.name.startsWith(q, ignoreCase = true) }
+                        .thenByDescending { it.lastActivityAt }
+                )
+                .take(8)
+        }
+
+    val canQuickCreateClient: Boolean
+        get() {
+            val q = clientQuery.trim()
+            if (q.isBlank()) return false
+            return personSummaries.none { it.person.name.equals(q, ignoreCase = true) }
+        }
+}
 
 @HiltViewModel
 class AddLoanViewModel(
-    private val observePersons: ObservePersonsUseCase,
+    private val observePersonSummaries: ObservePersonSummariesUseCase,
+    private val quickCreatePerson: QuickCreatePersonUseCase,
     private val createLoan: CreateLoanUseCase,
     private val simulateLoan: SimulateLoanUseCase,
     private val onReminderSync: () -> Unit,
@@ -114,11 +154,12 @@ class AddLoanViewModel(
 
     @Inject
     constructor(
-        observePersons: ObservePersonsUseCase,
+        observePersonSummaries: ObservePersonSummariesUseCase,
+        quickCreatePerson: QuickCreatePersonUseCase,
         createLoan: CreateLoanUseCase,
         simulateLoan: SimulateLoanUseCase,
         @ApplicationContext appContext: Context
-    ) : this(observePersons, createLoan, simulateLoan, { ReminderScheduler.syncNow(appContext) })
+    ) : this(observePersonSummaries, quickCreatePerson, createLoan, simulateLoan, { ReminderScheduler.syncNow(appContext) })
 
     private val _uiState = MutableStateFlow(
         AddLoanUiState(
@@ -139,13 +180,13 @@ class AddLoanViewModel(
 
     private fun loadPersons() {
         viewModelScope.launch {
-            observePersons()
+            observePersonSummaries()
                 .catch {
                     _uiState.update { s -> s.copy(isLoading = false, loadError = "Não foi possível carregar os clientes.") }
                 }
                 .collect { list ->
                     _uiState.update { s ->
-                        recalculate(s.copy(isLoading = false, loadError = null, persons = list), syncInstallmentField = false)
+                        recalculate(s.copy(isLoading = false, loadError = null, personSummaries = list), syncInstallmentField = false)
                     }
                 }
         }
@@ -205,7 +246,46 @@ class AddLoanViewModel(
     }
 
     fun selectPerson(personId: Long) = updateForm(syncInstallmentField = false) {
-        it.copy(personId = personId, personError = null, submitError = null)
+        it.copy(personId = personId, clientQuery = "", personError = null, submitError = null)
+    }
+
+    fun clearSelectedPerson() = updateForm(syncInstallmentField = false) {
+        it.copy(personId = null, personError = null, submitError = null)
+    }
+
+    fun onClientQueryChange(value: String) {
+        _uiState.update { it.copy(clientQuery = value, personError = null, submitError = null) }
+    }
+
+    /** Cadastra rapidamente um novo cliente apenas com nome ou apelido e já o seleciona. */
+    fun quickCreateSelectedClient() {
+        val raw = _uiState.value.clientQuery.trim()
+        if (raw.isBlank() || _uiState.value.isQuickCreatingPerson) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isQuickCreatingPerson = true, personError = null) }
+            val result = quickCreatePerson(raw)
+            if (result.isSuccess) {
+                val newId = result.getOrThrow()
+                _uiState.update { s ->
+                    recalculate(
+                        s.copy(
+                            isQuickCreatingPerson = false,
+                            personId = newId,
+                            clientQuery = "",
+                            personError = null
+                        ),
+                        syncInstallmentField = false
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isQuickCreatingPerson = false,
+                        personError = result.exceptionOrNull()?.message ?: "Não foi possível cadastrar o cliente."
+                    )
+                }
+            }
+        }
     }
 
     fun onStartDateChange(value: String) = updateForm(syncInstallmentField = false) {

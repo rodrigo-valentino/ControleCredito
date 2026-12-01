@@ -22,7 +22,7 @@ data class CalendarUiState(
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val items: List<DueItem> = emptyList(),
-    val mode: CalendarMode = CalendarMode.MONTH,
+    val mode: CalendarMode = CalendarMode.LIST,
     val anchor: LocalDate = LocalDate.now()
 )
 
@@ -44,7 +44,7 @@ class CalendarViewModel(
 
     val mode: StateFlow<CalendarMode> = _uiState
         .map { it.mode }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CalendarMode.MONTH)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CalendarMode.LIST)
 
     val anchor: StateFlow<LocalDate> = _uiState
         .map { it.anchor }

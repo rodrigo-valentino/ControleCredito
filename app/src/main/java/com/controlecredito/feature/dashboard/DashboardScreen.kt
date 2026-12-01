@@ -1,5 +1,6 @@
 package com.controlecredito.feature.dashboard
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,14 +13,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -63,6 +69,7 @@ fun DashboardScreen(
     DashboardContent(
         state = state,
         contentPadding = contentPadding,
+        onSearchQueryChange = viewModel::onSearchQueryChange,
         onCycleTheme = viewModel::cycleThemeMode,
         onRetry = viewModel::retry,
         onAddLoan = onAddLoan,
@@ -77,6 +84,7 @@ fun DashboardScreen(
 fun DashboardContent(
     state: DashboardUiState,
     contentPadding: PaddingValues,
+    onSearchQueryChange: (String) -> Unit,
     onCycleTheme: () -> Unit,
     onRetry: () -> Unit,
     onAddLoan: () -> Unit,
@@ -112,9 +120,77 @@ fun DashboardContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    OutlinedButton(onClick = onCycleTheme, shape = RoundedCornerShape(12.dp)) {
+                    OutlinedButton(
+                        onClick = onCycleTheme,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
                         Icon(Icons.Default.Settings, contentDescription = null)
-                        Text(" ${state.themeMode.label}", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = " ${state.themeMode.label}",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                // Busca global rápida por cliente ou apelido
+                OutlinedTextField(
+                    value = state.searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    placeholder = { Text("Buscar cliente por nome ou apelido") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (state.searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchQueryChange("") }) {
+                                Icon(Icons.Default.Close, contentDescription = "Limpar busca")
+                            }
+                        }
+                    }
+                )
+
+                if (state.searchQuery.isNotBlank()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Resultados da busca", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                            val matchedClients = state.searchMatchingClients
+                            val matchedLoans = state.searchMatchingLoans
+                            if (matchedClients.isEmpty() && matchedLoans.isEmpty()) {
+                                Text(
+                                    "Nenhum cliente ou empréstimo encontrado para \"${state.searchQuery.trim()}\".",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                matchedClients.forEach { summary ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { if (summary.hasLoans) onOpenLoans() else onOpenPersons() }
+                                            .padding(vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(summary.person.name, style = MaterialTheme.typography.titleSmall)
+                                            Text(summary.loanSummaryText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        StatusBadge(
+                                            text = if (!summary.person.isActive) "Inativo" else if (summary.activeLoans > 0) "Em aberto" else "Cliente",
+                                            tone = if (!summary.person.isActive) BadgeTone.DANGER else if (summary.activeLoans > 0) BadgeTone.POSITIVE else BadgeTone.NEUTRAL
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -175,34 +251,39 @@ fun DashboardContent(
                     }
                 }
 
-                // Ações rápidas
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = onAddLoan,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Text(" Adicionar crédito")
-                    }
-                    OutlinedButton(
-                        onClick = onOpenPersons,
-                        modifier = Modifier.weight(0.75f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("Pessoas")
-                    }
+                // Ações rápidas — botão principal + grade 2x2 evitando quebra de texto
+                Button(
+                    onClick = onAddLoan,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Text(" Adicionar crédito", maxLines = 1, softWrap = false)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = onOpenLoans, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
-                        Text("Empréstimos (${state.totalLoansCount})")
-                    }
-                    OutlinedButton(onClick = onOpenCalendar, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
-                        Text("Calendário")
-                    }
-                    OutlinedButton(onClick = onOpenReports, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
-                        Text("Relatórios")
-                    }
+                    QuickActionButton(
+                        label = "Clientes",
+                        onClick = onOpenPersons,
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickActionButton(
+                        label = "Empréstimos (${state.totalLoansCount})",
+                        onClick = onOpenLoans,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickActionButton(
+                        label = "Calendário",
+                        onClick = onOpenCalendar,
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickActionButton(
+                        label = "Relatórios",
+                        onClick = onOpenReports,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 // Próximos vencimentos
@@ -229,6 +310,27 @@ fun DashboardContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickActionButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+    ) {
+        Text(
+            text = label,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -325,7 +427,7 @@ private fun DashboardDarkPreview() {
         DashboardContent(
             state = sample,
             contentPadding = PaddingValues(0.dp),
-            onCycleTheme = {}, onRetry = {}, onAddLoan = {}, onOpenPersons = {},
+            onSearchQueryChange = {}, onCycleTheme = {}, onRetry = {}, onAddLoan = {}, onOpenPersons = {},
             onOpenLoans = {}, onOpenCalendar = {}, onOpenReports = {}
         )
     }

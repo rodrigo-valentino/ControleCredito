@@ -1,7 +1,9 @@
 package com.controlecredito.domain.repository
 
 import com.controlecredito.domain.model.Person
+import com.controlecredito.domain.model.PersonSummary
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 const val PERSON_DELETE_BLOCKED_MESSAGE =
     "Este cliente possui histórico financeiro vinculado e não pode ser excluído. " +
@@ -15,6 +17,8 @@ sealed interface DeletePersonResult {
 
 interface PersonRepository {
     fun observeAll(): Flow<List<Person>>
+    fun observeSummaries(): Flow<List<PersonSummary>> =
+        observeAll().map { list -> list.map { PersonSummary(it) } }
     fun observePersonIdsWithLoans(): Flow<Set<Long>>
     suspend fun getById(id: Long): Person?
     suspend fun hasLoans(personId: Long): Boolean
